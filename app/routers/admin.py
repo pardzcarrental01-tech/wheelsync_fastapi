@@ -453,8 +453,8 @@ def dashboard(year: int | None = Query(default=None, ge=2000, le=2100), db: Sess
 def fleet_calendar(start: date, end: date, db: Session = Depends(get_db)):
     """Which car is taken on which days between `start` and `end`, for the dashboard calendar.
 
-    pending = a booking request waiting for the admin; rented = an accepted, ongoing or completed booking,
-    or a walk-in rental recorded on the Transactions page (these block the car on the customer side too).
+    pending = a booking request waiting for the admin; rented = an accepted, ongoing or completed booking.
+    Recorded payments on the Transactions page are not included: they are payment records, not bookings.
     """
     if end < start or (end - start).days > 62:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose a range of at most two months.")
@@ -489,33 +489,6 @@ def fleet_calendar(start: date, end: date, db: Session = Depends(get_db)):
         }
         for b in bookings
     ]
-
-    # Walk-in rentals recorded on the Transactions page block the car too, the same as on the customer side.
-    # A walk-in covers whole days: from midnight on its start date to midnight after its end date.
-    walk_ins = db.scalars(
-        select(WalkInTransaction).where(
-            WalkInTransaction.vehicle_id.in_(ids),
-            WalkInTransaction.start_date <= end,
-            WalkInTransaction.end_date >= start,
-        )
-    ).all()
-    entries += [
-        {
-            "vehicle_id": w.vehicle_id, "start_date": w.start_date, "end_date": w.end_date,
-            "start_at": datetime.combine(w.start_date, time.min),
-            "end_at": datetime.combine(w.end_date + timedelta(days=1), time.min),
-            "kind": "rented", "status": "recorded",
-            "customer": w.customer_name, "booking_id": None, "transaction_id": w.id,
-            "phone": w.customer_phone, "email": None, "verification": None,
-            "pickup_time": None, "return_time": None, "service_type": w.service_type,
-            "destination": w.destination, "pickup_location": None, "staff": None,
-            "actual_return_date": None, "late_return": False, "notes": w.notes,
-            "released_at": None, "requested_at": w.created_at,
-        }
-        for w in walk_ins
-        if w.vehicle_id is not None
-    ]
-
     return {
         "vehicles": [
             {
