@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..database import get_db
 from ..deps import get_current_user, get_optional_current_user, parse_uuid, require_admin
-from ..models import Booking, BookingStatus, Profile, UserRole, Vehicle, VehicleStatus, WalkInTransaction
+from ..models import Booking, BookingStatus, Profile, UserRole, Vehicle, VehicleStatus
 from ..realtime import hub
 from ..schemas import (
     UnavailableDateOut, VehicleAdminOut, VehicleCreate, VehicleCustomerOut, VehicleUpdate,
@@ -51,7 +51,8 @@ def list_vehicles(user: Profile | None = Depends(get_optional_current_user), db:
 
 @router.get("/unavailable-dates", response_model=list[UnavailableDateOut])
 def unavailable_dates(_: Profile = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Occupied local-time intervals only (no booking details) for customer availability checks."""
+    """Occupied local-time intervals of online bookings only (no booking details) for customer availability checks.
+    Recorded transactions are payment records and do not block dates."""
     now = datetime.now(ZoneInfo(get_settings().timezone)).replace(tzinfo=None)
     rows = db.scalars(
         select(Booking)
@@ -65,10 +66,6 @@ def unavailable_dates(_: Profile = Depends(get_current_user), db: Session = Depe
             )
         )
     ).all()
-    recorded = db.execute(
-        select(WalkInTransaction.vehicle_id, WalkInTransaction.start_date, WalkInTransaction.end_date)
-        .where(WalkInTransaction.vehicle_id.is_not(None), WalkInTransaction.end_date >= today_local())
-    ).all()
     occupied = []
     for booking in rows:
         starts_at, ends_at = booking_interval(booking)
@@ -77,17 +74,6 @@ def unavailable_dates(_: Profile = Depends(get_current_user), db: Session = Depe
                 vehicle_id=booking.vehicle_id,
                 start_date=starts_at.date(),
                 end_date=(ends_at - timedelta(microseconds=1)).date(),
-                start_at=starts_at,
-                end_at=ends_at,
-            ))
-    for transaction in recorded:
-        starts_at = datetime.combine(transaction.start_date, time.min)
-        ends_at = datetime.combine(transaction.end_date + timedelta(days=1), time.min)
-        if ends_at > now:
-            occupied.append(UnavailableDateOut(
-                vehicle_id=transaction.vehicle_id,
-                start_date=transaction.start_date,
-                end_date=transaction.end_date,
                 start_at=starts_at,
                 end_at=ends_at,
             ))
