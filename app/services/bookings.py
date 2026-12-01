@@ -108,15 +108,8 @@ def _assert_no_overlap(db: Session, booking: Booking) -> None:
         )
     ).all()
     clash = any(_intervals_overlap(candidate, booking_interval(other)) for other in existing)
-    if clash or _recorded_rental_clash(db, booking.vehicle_id, booking.start_date, booking.end_date):
+    if clash:
         raise HTTPException(status.HTTP_409_CONFLICT, OVERLAP_MESSAGE)
-
-
-def _recorded_rental_clash(db: Session, vehicle_id: uuid.UUID, start: date, end: date) -> bool:
-    """A rental the admin recorded on the Transactions page uses the car on these dates."""
-    from .fleet import transaction_clash  # fleet imports this module
-
-    return transaction_clash(db, vehicle_id, start, end)
 
 
 def _commit_or_conflict(db: Session) -> None:
@@ -169,8 +162,6 @@ def _validate_booking_request(
         other.id != current_booking_id and _intervals_overlap(candidate, booking_interval(other))
         for other in existing
     ):
-        raise HTTPException(status.HTTP_409_CONFLICT, OVERLAP_MESSAGE)
-    if _recorded_rental_clash(db, vehicle.id, data.start_date, data.end_date):
         raise HTTPException(status.HTTP_409_CONFLICT, OVERLAP_MESSAGE)
     return vehicle
 
@@ -520,7 +511,7 @@ def admin_edit_booking(db: Session, booking_id: uuid.UUID, admin: Profile, data)
     if booking.start_date > booking.end_date:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The end date must be on or after the start date.")
     if booking.status in ACTIVE:
-        _assert_no_overlap(db, booking)  # also checks rentals recorded on the Transactions page
+        _assert_no_overlap(db, booking)
     if not changed:
         return booking, changed
 
