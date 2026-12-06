@@ -23,9 +23,6 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-import joblib
-import numpy as np
-
 from ..services import storage
 
 CHURN_WINDOW_DAYS = 180
@@ -95,6 +92,8 @@ def vector(features: dict) -> list[float]:
 
 def build_training_set(rentals: list[Rental]):
     """Rows (X), labels (y: 1 = churned), and the customer of each row (for grouped splitting)."""
+    import joblib
+    import numpy as np
     by_customer: dict[str, list[Rental]] = {}
     for r in rentals:
         by_customer.setdefault(r.customer_id, []).append(r)
@@ -120,6 +119,8 @@ def build_training_set(rentals: list[Rental]):
 
 def train(rentals: list[Rental]) -> dict:
     """Train, evaluate and save the model in the database. Returns the evaluation report."""
+    import joblib
+    import numpy as np
     from sklearn.ensemble import RandomForestClassifier
     from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score, roc_auc_score
     from sklearn.model_selection import StratifiedGroupKFold, cross_val_predict
@@ -207,6 +208,8 @@ _cache: dict = {}
 
 
 def _load_saved_model():
+    import joblib
+    import numpy as np
     stored = storage.read_file(MODEL_BUCKET, MODEL_NAME)
     if stored is not None:
         return joblib.load(io.BytesIO(stored[0]))
@@ -238,6 +241,8 @@ def risk_threshold() -> float:
 
 def predict(features: dict) -> float:
     """Probability (0-1) that the customer churns."""
+    import joblib
+    import numpy as np
     model = load_model()
     if model is None:
         raise RuntimeError("The churn model has not been trained yet.")
