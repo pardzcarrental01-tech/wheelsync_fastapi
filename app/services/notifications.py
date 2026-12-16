@@ -43,7 +43,16 @@ def notify_booking_created(db: Session, booking: Booking) -> list[uuid.UUID]:
         "Your booking request has been submitted for administrator review.",
         kind="booking_request", booking_id=booking.id,
     )
-    return [booking.customer_id]
+    admins = admin_ids(db)
+    for admin_id in admins:
+        add_notification(
+            db, admin_id,
+            "New booking request",
+            f"{booking.customer.full_name} requested {_vehicle_label(booking)} "
+            f"({booking.start_date} to {booking.end_date}). Review it in Pending bookings.",
+            kind="booking_request", booking_id=booking.id,
+        )
+    return [booking.customer_id, *admins]
 
 
 def notify_booking_status_change(db: Session, booking: Booking, rental_address: str) -> list[uuid.UUID]:
