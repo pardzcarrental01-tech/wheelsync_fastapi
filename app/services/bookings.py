@@ -379,6 +379,17 @@ def add_inspection(db: Session, booking_id: uuid.UUID, staff: Profile, data: Ins
         raise HTTPException(status.HTTP_403_FORBIDDEN, "This booking is not assigned to you.")
     if booking.status not in (BookingStatus.accepted, BookingStatus.ongoing):
         raise HTTPException(status.HTTP_409_CONFLICT, "Inspections can only be recorded for accepted or ongoing bookings.")
+    if data.type == InspectionType.post_rental:
+        if booking.status != BookingStatus.ongoing:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "The post-rental inspection can only be done after the rental has started.",
+            )
+        if not any(i.type == InspectionType.pre_rental for i in booking.inspections):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "Complete the pre-rental inspection before the post-rental inspection.",
+            )
     inspection = Inspection(
         booking_id=booking.id,
         staff_id=staff.id,
