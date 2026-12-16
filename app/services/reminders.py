@@ -1,8 +1,9 @@
 """Return reminders: 2 hours and 30 minutes before a rental is due back.
 
-Runs from a background loop (see app/main.py). Each reminder is sent once per booking: the
-customer gets an in-app notification and an email, every admin and the staff in charge get an
-in-app notification with the customer's name and mobile number so they can call.
+Runs from a background loop (see app/main.py). Each reminder is sent once per booking:
+- the customer gets an in-app notification and an email,
+- every admin gets an in-app notification and an email with the customer's name and mobile number,
+- the staff in charge gets an in-app notification with the same details.
 """
 import logging
 import uuid
@@ -14,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from ..config import get_settings
-from ..models import Booking, BookingStatus
+from ..models import Booking, BookingStatus, Profile, UserRole
 from . import notifications as notes
 from .email import EmailDeliveryFailed, EmailNotConfigured, send_notification_email
 
@@ -75,42 +76,69 @@ def reminder_data(booking: Booking, due: datetime) -> dict:
     }
 
 
-def _send(db: Session, booking: Booking, reminder: Reminder, due: datetime) -> tuple[list[uuid.UUID], tuple[str, str, str] | None]:
+def _send(db: Session, booking: Booking, reminder: Reminder, due: datetime) -> tuple[list[uuid.UUID], list[tuple[str, str, str]]]:
+    """Create the in-app notifications and return (users notified, emails to send after commit)."""
     customer, vehicle = booking.customer, booking.vehicle
     kind = f"return_reminder_{reminder.key}"
     data = reminder_data(booking, due)
     vehicle_label = f"{vehicle.name} ({vehicle.plate_number})"
     instructions = _return_instructions(booking, due)
+    when = _when(due)
+    service = SERVICE_LABELS.get(booking.service_type, booking.service_type)
 
     notes.add_notification(
         db, customer.id, f"Return reminder: {reminder.label} left",
         f"Your {vehicle_label} rental is due back in {reminder.label}. {instructions}",
         kind=kind, booking_id=booking.id, data=data,
     )
-    staff_body = (
-        f"{customer.full_name} · {customer.phone or 'no mobile number'} must return the {vehicle_label} "
-        f"in {reminder.label} ({_when(due)}, {SERVICE_LABELS.get(booking.service_type, booking.service_type)}). "
-        "Call the customer to remind them."
-    )
     users = [customer.id]
-    for admin_id in notes.admin_ids(db):
-        notes.add_notification(db, admin_id, f"Vehicle due back in {reminder.label}", staff_body, kind=kind, booking_id=booking.id, data=data)
-        users.append(admin_id)
-    if booking.assigned_staff_id:
-        notes.add_notification(db, booking.assigned_staff_id, f"Vehicle due back in {reminder.label}", staff_body, kind=kind, booking_id=booking.id, data=data)
-        users.append(booking.assigned_staff_id)
+    emails: list[tuple[str, str, str]] = []
 
-    email = None
+    # The customer's email.
     if customer.email:
-        email = (
+        emails.append((
             customer.email,
             f"Reminder: your rental is due back in {reminder.label}",
             f"Hello {customer.full_name},\n\n"
             f"This is a reminder from Pardz Car Rental. Your {vehicle_label} rental is due back in {reminder.label}.\n\n"
             f"{instructions}\n\n"
             "If you need more time, please contact us before the return time.\n\nPardz Car Rental",
+        ))
+
+    staff_body = (
+        f"{customer.full_name} · {customer.phone or 'no mobile number'} must return the {vehicle_label} "
+        f"in {reminder.label} ({when}, {service}). "
+        "Call the customer to remind them."
+    )
+
+    # Every admin: in-app notification and an email with the number to call.
+    admins = db.scalars(select(Profile).where(Profile.role == UserRole.admin)).all()
+    for admin in admins:
+        notes.add_notification(
+            db, admin.id, f"Vehicle due back in {reminder.label}", staff_body,
+            kind=kind, booking_id=booking.id, data=data,
         )
-    return users, email
+        users.append(admin.id)
+        if admin.email:
+            emails.append((
+                admin.email,
+                f"Return due in {reminder.label}: {customer.full_name} ({vehicle.plate_number})",
+                f"Hello {admin.full_name},\n\n"
+                f"{customer.full_name} · {customer.phone or 'no mobile number'} must return the {vehicle_label} "
+                f"in {reminder.label}.\n"
+                f"Due back: {when} ({service}).\n\n"
+                "Call the customer to remind them before the return time.\n\nPardz Car Rental",
+            ))
+
+    # The staff member in charge: in-app only.
+    if booking.assigned_staff_id:
+        notes.add_notification(
+            db, booking.assigned_staff_id, f"Vehicle due back in {reminder.label}", staff_body,
+            kind=kind, booking_id=booking.id, data=data,
+        )
+        users.append(booking.assigned_staff_id)
+
+    return users, emails
 
 
 def send_due_return_reminders(db: Session, now: datetime | None = None) -> int:
@@ -140,10 +168,9 @@ def send_due_return_reminders(db: Session, now: datetime | None = None) -> int:
         for reminder in applicable:
             if getattr(booking, reminder.column) is None:
                 setattr(booking, reminder.column, now)
-        new_users, email = _send(db, booking, latest, due)
+        new_users, new_emails = _send(db, booking, latest, due)
         users += new_users
-        if email:
-            emails.append(email)
+        emails += new_emails
         sent += 1
     db.commit()
     if sent:
