@@ -2,7 +2,7 @@
 
 Runs from a background loop (see app/main.py). Each reminder is sent once per booking:
 - the customer gets an in-app notification and an email,
-- every admin gets an in-app notification and an email with the customer's name and mobile number,
+- every admin gets an in-app notification with the customer's name and mobile number (no email),
 - the staff in charge gets an in-app notification with the same details.
 """
 import logging
@@ -99,10 +99,13 @@ def _send(db: Session, booking: Booking, reminder: Reminder, due: datetime) -> t
         emails.append((
             customer.email,
             f"Reminder: your rental is due back in {reminder.label}",
-            f"Hello {customer.full_name},\n\n"
-            f"This is a reminder from Pardz Car Rental. Your {vehicle_label} rental is due back in {reminder.label}.\n\n"
+            f"Dear {customer.full_name},\n\n"
+            f"This is a courteous reminder that your rental of the {vehicle_label} is due for return in {reminder.label}, "
+            f"at {when}. We kindly ask that you ensure the vehicle is returned on time.\n\n"
             f"{instructions}\n\n"
-            "If you need more time, please contact us before the return time.\n\nPardz Car Rental",
+            "Should you require an extension, please contact us before the scheduled return time.\n\n"
+            "Thank you for choosing Pardz Car Rental.\n\n"
+            "Sincerely,\nPardz Car Rental",
         ))
 
     staff_body = (
@@ -111,7 +114,7 @@ def _send(db: Session, booking: Booking, reminder: Reminder, due: datetime) -> t
         "Call the customer to remind them."
     )
 
-    # Every admin: in-app notification and an email with the number to call.
+    # Every admin: in-app notification with the number to call.
     admins = db.scalars(select(Profile).where(Profile.role == UserRole.admin)).all()
     for admin in admins:
         notes.add_notification(
@@ -119,16 +122,6 @@ def _send(db: Session, booking: Booking, reminder: Reminder, due: datetime) -> t
             kind=kind, booking_id=booking.id, data=data,
         )
         users.append(admin.id)
-        if admin.email:
-            emails.append((
-                admin.email,
-                f"Return due in {reminder.label}: {customer.full_name} ({vehicle.plate_number})",
-                f"Hello {admin.full_name},\n\n"
-                f"{customer.full_name} · {customer.phone or 'no mobile number'} must return the {vehicle_label} "
-                f"in {reminder.label}.\n"
-                f"Due back: {when} ({service}).\n\n"
-                "Call the customer to remind them before the return time.\n\nPardz Car Rental",
-            ))
 
     # The staff member in charge: in-app only.
     if booking.assigned_staff_id:
