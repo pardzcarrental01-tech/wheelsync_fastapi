@@ -1,10 +1,11 @@
 import asyncio
 import logging
 import secrets
+import time
 from contextlib import asynccontextmanager
 
 import jwt
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -79,6 +80,25 @@ for r in (
     duplicates.router, cancellations.router, staff_removal.router, files.router, locations.router, transactions.router,
 ):
     app.include_router(r)
+
+
+_last_request_check = float("-inf")
+
+
+@app.middleware("http")
+async def reminders_on_requests(request: Request, call_next):
+    """Serverless hosts cannot run the reminder loop, so requests from the open apps trigger the check."""
+    global _last_request_check
+    s = get_settings()
+    now = time.monotonic()
+    if (s.reminder_on_requests and s.reminder_interval_seconds <= 0 and request.method != "OPTIONS"
+            and not request.url.path.startswith("/internal/") and now - _last_request_check >= 60):
+        _last_request_check = now
+        try:
+            await asyncio.to_thread(_run_reminders_once)
+        except Exception:  # a reminder problem must never break the request itself
+            log.exception("Return reminder check failed")
+    return await call_next(request)
 
 
 @app.get("/health", tags=["meta"])
