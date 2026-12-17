@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     # In-server reminder loop. 0 (the default) turns it off, which is required on Vercel. Reminders then run
     # through the protected endpoint POST /internal/run-reminders, called every minute by an external scheduler.
     reminder_interval_seconds: int = 0
+    # When the loop is off (Vercel), also check reminders while handling requests, at most once a minute.
+    reminder_on_requests: bool = True
     # Secret that the external scheduler sends in the X-Cron-Secret header. Empty means the endpoint is disabled.
     cron_secret: str | None = None
     # Load Pardz's past rental history (app/data/rental_history.csv) into a new database. Loaded once only.
